@@ -24,38 +24,37 @@ The recorded target is Harness alpha.2 at the revision in `STATE.json.resources`
 
 ### Sources, ownership and data
 
-`src/index.ts` registers `spawn_agent` over the Host continuable-subagent service. `Config.subagentProvider` selects the carrier (currently `spawn`); caller-selected LLM provider/model live in the child descriptor. The Host owns child persistence, continuation, cancellation and execution. This repository carries no Host patch and no separate runtime data store.
+`packages/dsh-spawn-agent/src/index.ts` registers `spawn_agent` over the Host continuable-subagent service. `Config.subagentProvider` selects the carrier (currently `spawn`); caller-selected LLM provider/model live in the child descriptor. The Host owns child persistence, continuation, cancellation and execution. This repository carries no Host patch and no separate runtime data store.
 
-The [manifest](../../package.json), [Bundle patch](../../cordis.patch.yml) and [build script](../../scripts/build.sh) own the current executable paths. Read the selected Harness checkout’s `apps/cli/reference/README.md` for profile composition and `docs/development.md` for its build prerequisites. Build against the same checkout that will run the profile, with its dependencies and required peer artifacts ready. Build scripts create local dependency links and `lib/`; these are replaceable outputs, unlike runtime data.
+The [manifest](../../packages/dsh-spawn-agent/package.json), [Bundle patch](../../packages/dsh-spawn-agent/cordis.patch.yml) and [build script](../../scripts/build.mjs) own the current executable paths. Read the selected Harness checkout’s `apps/cli/reference/README.md` for profile composition and `docs/development.md` for its build prerequisites. Build against the same checkout that will run the profile, with its dependencies and required peer artifacts ready. Build scripts create local dependency links and `lib/`; these are replaceable outputs, unlike runtime data.
 
 ### Build, compose and remove
 
-Set absolute paths and the intended profile; run the build from this plugin checkout. The commands describe installation operations, not actions performed by this document update.
+The repository root is a private development workspace; `packages/dsh-spawn-agent/` is the sole installable package. The npm name, package version, Bundle identity and public exports remain independent of other repositories. Source, build configs, tests, resources and output belong to that package; `.intent/`, Agent guidance and operation scripts stay at the repository root. There is no runtime forwarding package at the root. Self-owned code uses MIT; Host patch excerpts retain their upstream license where present.
 
-```bash
-export DSH_CHECKOUT=/absolute/path/to/deepseek-harness
-export DSH_HOME=/absolute/path/to/dsh-home
-PROFILE=web
-PLUGIN=/absolute/path/to/dsh-spawn-agent
-cd "$PLUGIN"
-DSH_CHECKOUT="$DSH_CHECKOUT" bash scripts/build.sh
-cd "$DSH_CHECKOUT"
-pnpm dsh plugin --profile "$PROFILE" add "$PLUGIN"
-pnpm dsh plugin --profile "$PROFILE" why @dsh-external/dsh-spawn-agent
-pnpm dsh --profile "$PROFILE" --dump-config
+Run the following from this repository root, with absolute paths for the selected Harness checkout and Home and one explicit profile name:
+
+```sh
+export DSH_CHECKOUT=/absolute/harness
+export DSH_HOME=/absolute/home
+export DSH_PROFILE=web
+npm run build
+npm run setup
+npm run setup -- --install
+npm run inspect
+npm run remove
+npm run remove -- --remove
 ```
 
-For a requested removal, use the same environment and run from the Harness checkout:
+`setup` and `remove` default to checks; only `--install` and `--remove` write. `inspect` reads the profile manifest, lockfile and resolved package without initializing the profile or reconciling its Bundle list. Build requires prepared Host declarations and this workspace's installed development tools; prepare dependencies explicitly with `pnpm install --ignore-scripts`. Local TypeScript is pinned to 5.9.3 and tsdown, where used, to 0.22.14; commands invoke Node tools directly and do not install dependencies.
 
-```bash
-pnpm dsh plugin --profile "$PROFILE" remove @dsh-external/dsh-spawn-agent
-```
+Installation uses the built CLI at `$DSH_CHECKOUT/apps/cli/lib/bin.js` and the selected `DSH_HOME`/`DSH_PROFILE`, never an unrelated PATH CLI. It adds the absolute `packages/dsh-spawn-agent/` path through `dsh plugin`; removal uses the same transaction. The transaction owns dependency, pnpm lockfile, resolution and Bundle changes. After installation, `inspect` must name the selected package directory, one Bundle and a matching lock entry. After removal, dependency, resolution and Bundle must be absent; retained transitive consumers require investigation. No operation restarts a service.
 
-`dsh plugin` maintains the profile dependency, pnpm lockfile, installed resolution and `dsh.profile.bundles` together. After add/update/remove, inspect all four under `$DSH_HOME/profiles/$PROFILE` and the composed config: exactly one `dsh-spawn-agent` row when installed, none when removed. Later profile/home patches replace a row’s complete config, so preserve existing overrides. A running profile retains its startup Bundle set; activation needs an authorized restart, then a fresh-session check for duplicate tool owners, including residual `super-injector` entries. For first install or changed composition, validate a candidate with the target package set in a private Home before changing a managed profile.
+For an existing root-package installation, inspect the current profile and retain its overrides, runtime data and existing Host receipt. Build the candidate, then use `setup --install` to replace the old root `link:`/`file:` coordinate with the child package through the selected CLI. Do not hand-edit only the Bundle or manifest. Update consumer-owned build aliases, scripts and paths that read the old root `src/`, `lib/` or patch locations; stable npm imports remain unchanged. A prior build or historical receipt does not establish acceptance of the changed profile. Probe changed composition in a private Home with the target package set before an authorized managed activation.
 
 ### Upgrade and verification
 
-After a Harness upgrade, inspect `startContinuable`, agent options and descriptor/resume behavior in the target before adapting `src/index.ts`. Preserve permissive routing and child identity; a new catalog API is not a reason to add a creation allowlist. If native composition supplies the same tool, choose one owner and remove the duplicate contribution. Add a locally marked, attributable Host patch only if a required effect has no usable native extension; retire it when upstream supplies that effect.
+After a Harness upgrade, inspect `startContinuable`, agent options and descriptor/resume behavior in the target before adapting `packages/dsh-spawn-agent/src/index.ts`. Preserve permissive routing and child identity; a new catalog API is not a reason to add a creation allowlist. If native composition supplies the same tool, choose one owner and remove the duplicate contribution. Add a locally marked, attributable Host patch only if a required effect has no usable native extension; retire it when upstream supplies that effect.
 
 There is no package test script. The build checks TypeScript compatibility; the multi-route, continuation, cold-resume and unlisted-identifier observations above require a composed profile and real provider calls. Include an unavailable route and a cancelled/failed child; a returned id alone is not provider success.
 
