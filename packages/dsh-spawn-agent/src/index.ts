@@ -1,14 +1,6 @@
 /**
- * @dsh-external/dsh-spawn-agent — 按模型启动可延续子代理。
- *
- * 注册 `spawn_agent` 工具：调用方显式指定 LLM provider + model，在同一个
- * continuable subagent provider（默认 `spawn`）上建立一个可延续聊天的子代理。
- * 与官方 `subagent` 工具的区别仅在于 provider/model 是每次调用的必填参数，
- * 因此一个父代理可以并行启动多个「不同模型」的子代理，各自独立延续。
- *
- * 实现完全建立在官方 `ctx.subagents.startContinuable` 之上：continuable 子代理
- * 的 agentOptions 会被持久化进 descriptor（agentProvider/agentModel），cold resume
- * 时读回，所以 `send_message` 延续时保持创建时锁定的模型。
+ * Start continuable children with caller-selected models, presets, and tools.
+ * The Host owns creation, scoped composition, persistence, and continuation.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -29,6 +21,21 @@ export const Config: z<Config> = z.object({
   subagentProvider: z.string().default('spawn'),
 })
 
+interface SpawnArgs {
+  description: string
+  prompt: string
+  provider: string
+  model: string
+  preset?: string
+  addTools?: string[]
+  disableTools?: string[]
+}
+
+/**
+ * Register the model-facing child creation tool.
+ * @param ctx - Host context with tools and continuable subagents.
+ * @param config - Subagent carrier selection.
+ */
 export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'spawn_agent',
@@ -36,7 +43,10 @@ export function apply(ctx: Context, config: Config): void {
       'Spawn a background subagent that runs on a caller-chosen LLM provider + model and stays '
       + 'chat-continuable. Use it to run several children each on a DIFFERENT model in parallel; the '
       + 'returned subagent id is continued with `send_message`. `list_models` is optional discovery: '
-      + 'an unlisted provider-interpreted model id may still be used.',
+      + 'an unlisted provider-interpreted model id may still be used. '
+      + 'Omit preset to inherit your current preset, or select a different preset for the child. '
+      + 'addTools supplements that preset from the runtime’s registered tools; disableTools takes precedence. '
+      + 'The child retains its selected composition when continued.',
     parameters: {
       description: {
         type: 'string',
@@ -58,6 +68,20 @@ export function apply(ctx: Context, config: Config): void {
         required: true,
         description: 'Provider-interpreted model id; it may be absent from local discovery or settings.',
       },
+      preset: {
+        type: 'string',
+        description: 'Child agent preset id. Omit to inherit the calling agent’s current preset.',
+      },
+      addTools: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Registered runtime tools to supplement the child preset, including tools absent from your own catalog. This adds tool definitions, not the source preset’s prompt sections.',
+      },
+      disableTools: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Tools to disable for the child, including tools named in addTools. Child lifecycle reporting tools remain available.',
+      },
     },
     output: {
       schema: {
@@ -72,7 +96,7 @@ export function apply(ctx: Context, config: Config): void {
         text: `started subagent ${value.subagentId} on model ${args.model ?? '(unknown)'}; continue it with send_message`,
       }],
     },
-    async execute(args: { description: string; prompt: string; provider: string; model: string }, exec) {
+    async execute(args: SpawnArgs, exec) {
       const parent = exec.agent
       if (!parent) {
         throw new Error('spawn_agent requires a calling agent (exec.agent was undefined)')
@@ -86,6 +110,9 @@ export function apply(ctx: Context, config: Config): void {
           prompt: [{ type: 'text', text: args.prompt }] as ContentBlock[],
           parent,
           agentOptions: { provider: args.provider, model: args.model },
+          ...args.preset !== undefined ? { agentPreset: args.preset } : {},
+          ...args.addTools?.length ? { additionalTools: args.addTools } : {},
+          ...args.disableTools?.length ? { toolFilter: { deny: args.disableTools } } : {},
         },
         signal: exec.signal,
       })

@@ -1,7 +1,7 @@
 {
   "$schema": "meta-intent/0.2/state",
   "id": "dsh-spawn-agent",
-  "revision": "0.1.0-draft.4",
+  "revision": "0.1.0-draft.5",
   "status": "draft",
   "document": "STATE.md",
   "logs": [

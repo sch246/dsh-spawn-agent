@@ -4,12 +4,16 @@ Status: draft product map for independent selectable-model delegation retained w
 
 ## Product direction
 
-Let a parent Agent start continuable children on caller-selected provider and model identifiers. Different calls may select different models, while each child keeps its original route for later continuation. Discovery tools may help choose identifiers but do not limit what the caller can attempt.
+Let a parent Agent start continuable children on caller-selected provider and model identifiers. Different calls may select different models and agent presets, while each child keeps its selected route, preset and tool adjustments for later continuation. Discovery tools may help choose identifiers but do not limit what the caller can attempt.
 
 ## Required capabilities and verification
 
 - The plugin can be installed and removed through ordinary profile composition without `super-injector`.
 - `spawn_agent` requires a self-contained child task, a short child label, and non-empty provider and model identifiers from the caller.
+- `spawn_agent` accepts an optional `preset`; omission inherits the parent’s current preset. An explicit preset supplies the child’s prompt sections, skills and base tools. Task-specific role instructions belong in `prompt`; no separate persona argument is exposed.
+- `addTools` supplements the chosen preset with named tools registered in the runtime, including tools absent from the parent’s visible catalog. It imports tool definitions with their attribution and child execution identity, not the source preset’s prompt sections or event listeners. Existing child-preset tools keep their own definitions. Resolution prefers an existing child tool, then the parent’s registrations regardless of visibility restrictions, then other registered tools. Unknown names fail explicitly; no parent-visible allowlist is imposed.
+- `disableTools` removes named inherited or added capabilities from model visibility and execution; disabling wins when the same name is added. Child-owned lifecycle reporting remains available. Empty tool arrays mean no adjustment.
+- The selected preset and tool adjustments survive continuation and cold resume. Missing presets or unavailable imported tools fail explicitly at reconstruction instead of substituting a different child composition.
 - The plugin does not reject a model because it is absent from `list_models`, a local model catalog or local model settings. It delegates provider/model interpretation to the runtime route used by the child.
 - A successful call returns the child id accepted by the official continuable-subagent lifecycle. The parent can continue that child through the ordinary continuation tool.
 - Multiple calls may select different provider/model pairs. Continuing one child retains that child's original pair and does not inherit a later call's selection.
@@ -24,7 +28,7 @@ The recorded target is Harness alpha.2 at the revision in `STATE.json.resources`
 
 ### Sources, ownership and data
 
-`packages/dsh-spawn-agent/src/index.ts` registers `spawn_agent` over the Host continuable-subagent service. `Config.subagentProvider` selects the carrier (currently `spawn`); caller-selected LLM provider/model live in the child descriptor. The Host owns child persistence, continuation, cancellation and execution. This repository carries no Host patch and no separate runtime data store.
+`packages/dsh-spawn-agent/src/index.ts` registers `spawn_agent` over the Host continuable-subagent service. `Config.subagentProvider` selects the carrier (currently `spawn`); caller-selected LLM provider/model live in the child descriptor. The Host owns child persistence, continuation, cancellation and execution. This repository carries no Host patch and no separate runtime data store. The selected Host must provide `SubagentStartRequest.agentPreset`, `additionalTools`, and scoped `tools.importFrom`; install the matching Host revision before activating this plugin build.
 
 The [manifest](../../packages/dsh-spawn-agent/package.json), [Bundle patch](../../packages/dsh-spawn-agent/cordis.patch.yml) and [build script](../../scripts/build.mjs) own the current executable paths. Read the selected Harness checkout’s `apps/cli/reference/README.md` for profile composition and `docs/development.md` for its build prerequisites. Build against the same checkout that will run the profile, with its dependencies and required peer artifacts ready. Build scripts create local dependency links and `lib/`; these are replaceable outputs, unlike runtime data.
 
@@ -54,11 +58,11 @@ For an existing root-package installation, inspect the current profile and retai
 
 ### Upgrade and verification
 
-After a Harness upgrade, inspect `startContinuable`, agent options and descriptor/resume behavior in the target before adapting `packages/dsh-spawn-agent/src/index.ts`. Preserve permissive routing and child identity; a new catalog API is not a reason to add a creation allowlist. If native composition supplies the same tool, choose one owner and remove the duplicate contribution. Add a locally marked, attributable Host patch only if a required effect has no usable native extension; retire it when upstream supplies that effect.
+After a Harness upgrade, inspect `startContinuable`, preset selection, tool imports, agent options and descriptor/resume behavior in the target before adapting `packages/dsh-spawn-agent/src/index.ts`. Preserve permissive routing and child identity; a new catalog API is not a reason to add a creation allowlist. If native composition supplies the same tool, choose one owner and remove the duplicate contribution. Add a locally marked, attributable Host patch only if a required effect has no usable native extension; retire it when upstream supplies that effect.
 
 There is no package test script. The build checks TypeScript compatibility; the multi-route, continuation, cold-resume and unlisted-identifier observations above require a composed profile and real provider calls. Include an unavailable route and a cancelled/failed child; a returned id alone is not provider success.
 
-Retain Host sessions and child descriptors. Removal disables future `spawn_agent` calls; it does not erase existing children or their ordinary continuation service.
+Retain Host sessions and child descriptors. Removal disables future `spawn_agent` calls; it does not erase existing children or their ordinary continuation service. The matching Host uses descriptor version 4 for tool additions and refuses earlier descriptor versions. Existing version-3 children remain stored but cannot cold-resume under that Host; activation must account for those children, and neither build nor source integration authorizes migration or service restart.
 
 ## Conditional avoidance
 
