@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { hostPatch } from './host-patch.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const packageDir = path.join(root, 'packages', 'dsh-spawn-agent')
@@ -60,6 +61,15 @@ function inspect() {
   return result
 }
 const mutate = flag === '--install' || flag === '--remove'
+let host
+try { host = hostPatch('check') } catch (error) {
+  if (operation === 'setup') throw error
+  host = { status: 'unverified', error: error.message }
+}
+console.log(JSON.stringify({ hostPatch: host }, null, 2))
+if (mutate && operation === 'setup' && host.status !== 'present') {
+  throw new Error('Apply the Host adapter with npm run host:apply, then build the selected Host and plugin before setup --install')
+}
 if (mutate) {
   const cli = path.join(checkout, 'apps/cli/lib/bin.js')
   if (!fs.existsSync(cli)) throw new Error('Build the selected Host CLI before profile transactions')

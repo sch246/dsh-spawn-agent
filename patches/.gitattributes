@@ -1,0 +1,2 @@
+# Unified diffs encode unchanged blank lines with a single space.
+*.patch -whitespace

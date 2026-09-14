@@ -101,6 +101,8 @@ export function apply(ctx: Context, config: Config): void {
       if (!parent) {
         throw new Error('spawn_agent requires a calling agent (exec.agent was undefined)')
       }
+      if (args.description.trim() === '') throw new Error('spawn_agent requires a non-empty child label')
+      if (args.prompt.trim() === '') throw new Error('spawn_agent requires a self-contained child task')
       if (args.provider.trim() === '') throw new Error('spawn_agent requires a non-empty provider route')
       if (args.model.trim() === '') throw new Error('spawn_agent requires a non-empty model id')
       const started = await ctx.subagents.startContinuable({

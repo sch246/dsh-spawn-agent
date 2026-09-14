@@ -11,6 +11,9 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "node scripts/build.mjs --check",
+    "host:check": "node scripts/host-patch.mjs check",
+    "host:apply": "node scripts/host-patch.mjs apply",
+    "host:remove": "node scripts/host-patch.mjs remove",
     "setup": "node scripts/profile.mjs setup",
     "inspect": "node scripts/profile.mjs inspect",
     "remove": "node scripts/profile.mjs remove"
