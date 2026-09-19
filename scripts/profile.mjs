@@ -4,7 +4,6 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { hostPatch } from './host-patch.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const packageDir = path.join(root, 'packages', 'dsh-spawn-agent')
@@ -41,12 +40,15 @@ function inspect() {
     try { lockedResolution = fs.realpathSync(path.resolve(directory, lockEntry.version.slice(5))) } catch (error) { if (error.code !== 'ENOENT') throw error }
   }
   let resolved
-  try { resolved = fs.realpathSync(path.join(directory, 'node_modules', manifest.name)) } catch (error) { if (error.code !== 'ENOENT') throw error }
+  const installed = path.join(directory, 'node_modules', manifest.name)
+  const entry = fs.lstatSync(installed, { throwIfNoEntry: false })
+  try { resolved = fs.realpathSync(installed) } catch (error) { if (error.code !== 'ENOENT') throw error }
   const bundleCount = bundles.filter(name => name === manifest.name).length
   const lockMatches = typeof specifier === 'string' && lockEntry?.specifier === specifier
     && lockedResolution !== undefined && lockedResolution === resolved
-  const status = specifier === undefined && lockEntry === undefined && lockError === undefined
-    && resolved === undefined && bundleCount === 0 ? 'absent'
+  const absent = specifier === undefined && lockEntry === undefined && lockError === undefined && bundleCount === 0
+  const residualEntry = absent && entry !== undefined
+  const status = absent ? 'absent'
     : lockMatches && resolved === fs.realpathSync(packageDir) && bundleCount === 1 ? 'installed'
       : 'inconsistent'
   const result = {
@@ -55,21 +57,15 @@ function inspect() {
     specifier: specifier ?? null, resolved: resolved ?? null,
     bundleCount,
     lockSpecifier: lockEntry?.specifier ?? null, lockVersion: lockEntry?.version ?? null,
-    lockMatches, lockError: lockError ?? null,
+    lockMatches, lockError: lockError ?? null, residualEntry,
+    warnings: residualEntry ? [resolved
+      ? 'Profile membership is absent, but an unreferenced node_modules entry remains resolvable'
+      : 'Profile membership is absent, but an unreferenced broken node_modules entry remains'] : [],
   }
   console.log(JSON.stringify(result, null, 2))
   return result
 }
 const mutate = flag === '--install' || flag === '--remove'
-let host
-try { host = hostPatch('check') } catch (error) {
-  if (operation === 'setup') throw error
-  host = { status: 'unverified', error: error.message }
-}
-console.log(JSON.stringify({ hostPatch: host }, null, 2))
-if (mutate && operation === 'setup' && host.status !== 'present') {
-  throw new Error('Apply the Host adapter with npm run host:apply, then build the selected Host and plugin before setup --install')
-}
 if (mutate) {
   const cli = path.join(checkout, 'apps/cli/lib/bin.js')
   if (!fs.existsSync(cli)) throw new Error('Build the selected Host CLI before profile transactions')
@@ -87,5 +83,5 @@ if (mutate && operation === 'setup') {
     throw new Error('Profile dependency, lockfile, resolution and Bundle do not agree with the selected package')
   }
 } else if (mutate && state.status !== 'absent') {
-  throw new Error('Removed plugin has inconsistent dependency, lockfile, resolution or Bundle state; inspect remaining consumers')
+  throw new Error('Removed plugin has inconsistent dependency, lockfile or Bundle state; inspect remaining consumers')
 }

@@ -20,8 +20,8 @@
 
 ## 实现要点
 
-- 建立在 Host 的 `ctx.subagents.startContinuable` 之上，需要 Host 支持 `agentPreset`、`additionalTools` 和 `tools.importFrom`。构建必须使用包含这些接口的 Harness checkout。
-- c291 目标使用仓库内可归因、可逆的 [Host 补丁](../../patches/host.json)，而不要求向官方 Harness 提交。Host 补丁应用、构建与独立卸载入口见根 README；descriptor v4 不兼容早期子级描述符，保留的数据不会被迁移或删除。
+- 目标是 Harness `dsh-v0.1.6-alpha.2` 加已集成的 continuable composition 扩展。Host 的 `ctx.subagents.startContinuable` 必须支持 `agentPreset`、`additionalTools` 和有归属的 `tools.importFrom`。构建与运行使用同一套 Host；仅满足 npm 版本范围不能证明这些扩展存在。
+- Host 拥有描述符与恢复格式。本插件不携带 Host 补丁、不构建 Host、不迁移或删除子会话；构建和 profile 操作见根 README。
 - `description` 与 `prompt` 必须非空；任务内容由调用方提供完整上下文。
 - `provider`/`model` 只要求非空。插件不使用 `list_models`、本地模型设置或 adapter metadata 作为创建 allowlist；实际 provider/adapter 在子代理首轮调用时决定能否执行该 id。
 - continuable lifecycle 在接收 child inbox 后即可返回 `{ subagentId }`。若 adapter 不支持所选 id，失败会作为该子代理的普通首轮错误返回，而不是被本插件误报成“模型无效”。
@@ -29,6 +29,6 @@
 
 ## 安装与维护
 
-构建、profile 安装、升级适配、卸载、数据保留和验证入口见 [STATE 安装维护地图](../../../.intent/state/STATE.md#installation-and-maintenance-map)。STATE 区分用户要求保留的效果与当前实现；历史安装记录不代表当前部署已验证。
+构建、profile 安装、升级适配、卸载、数据保留和验证入口见 [STATE 安装维护地图](../../.intent/state/STATE.md#installation-and-maintenance-map)。STATE 区分用户要求保留的效果与当前实现；历史安装记录不代表当前部署已验证。
 
-Build and profile command names are listed in the [root operation table](../../README.md); this directory is the only installable package coordinate.
+Build, profile and membership-test command names are listed in the [root operation table](../../README.md); this directory is the only installable package coordinate.

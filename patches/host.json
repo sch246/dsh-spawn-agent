@@ -1,8 +1,0 @@
-{
-  "package": "@dsh-external/dsh-spawn-agent",
-  "upstreamRepository": "https://github.com/deepseek-ai/deepseek-harness.git",
-  "upstreamRevision": "c291e7961a515f6d7af9304e7fd1d257929aef26",
-  "patch": "host.patch",
-  "license": "MIT",
-  "dependencies": ["tools.importFrom(source: Context, names: readonly string[]): () => void with restrictable, attributed imports"]
-}
