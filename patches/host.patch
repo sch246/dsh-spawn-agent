@@ -1,0 +1,809 @@
+diff --git a/packages/core/tools/README.i18n.yaml b/packages/core/tools/README.i18n.yaml
+index 0ea882bf6b..37edf1feb5 100644
+--- a/packages/core/tools/README.i18n.yaml
++++ b/packages/core/tools/README.i18n.yaml
+@@ -2,5 +2,5 @@
+ # side as of the last confirmed-consistent state. Both languages carry equal authority;
+ # after editing either side, bring the other along and re-record with:
+ #   pnpm run verify-translation-pairing --write packages/core/tools/README.md
+-README.md: 526f04dad93641452033325a73b256d0ae132f00
+-README.zh.md: 5a3b6a896db1d32f61f191fdad61a03bd159620e
++README.md: bb09137aa335f469ab90ff426366482dcb92e7f6
++README.zh.md: e24b48978d18571fd5e77089bb190da1079cc1ff
+diff --git a/packages/core/tools/README.md b/packages/core/tools/README.md
+index 526f04dad9..bb09137aa3 100644
+--- a/packages/core/tools/README.md
++++ b/packages/core/tools/README.md
+@@ -78,7 +78,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
+ 
+ ### Restrict tools per agent
+ 
+-`ctx.tools.restrict(filter)` applies an allow or deny mask to the global tools one agent inherits; masks intersect, scoped registrations stay visible, and the restriction lifts when disposed. `ctx.tools.get(name, scope)` resolves a tool as one scope sees it. A Host-local presenter consumer passes the calling agent when it must match the definition that executed. `ctx.tools.schemas(scope)` returns the visible schemas without the `execute` functions.
++`ctx.tools.restrict(filter)` applies an allow or deny mask to the tools one agent inherits or imports; masks intersect, scoped registrations stay visible, and the restriction lifts when disposed. `ctx.tools.importFrom(source, names)` lets a scoped consumer add registered definitions without importing the source's prompt sections or listeners. It resolves every requested name before changing the destination, prefers definitions already present in the destination and then the source's raw scope, and fails on an unknown name. Imported definitions execute for the destination Agent and remain restrictable. `ctx.tools.get(name, scope)` resolves a tool as one scope sees it. A Host-local presenter consumer passes the calling agent when it must match the definition that executed. `ctx.tools.schemas(scope)` returns the visible schemas without the `execute` functions.
+ 
+ ### Enforce policy on calls
+ 
+diff --git a/packages/core/tools/README.zh.md b/packages/core/tools/README.zh.md
+index 5a3b6a896d..e24b48978d 100644
+--- a/packages/core/tools/README.zh.md
++++ b/packages/core/tools/README.zh.md
+@@ -78,7 +78,7 @@ ctx.tools.register(defineTool({
+ 
+ ### 按 agent 限制工具
+ 
+-`ctx.tools.restrict(filter)` 对单个 agent 继承的全局工具应用允许或拒绝掩码；掩码取交集，作用域注册保持可见，限制在 dispose（资源释放）时解除。`ctx.tools.get(name, scope)` 按一个作用域的视角解析工具。使用 Host 本地展示转换器的消费方如需匹配实际执行的定义，会传入发起调用的 agent。`ctx.tools.schemas(scope)` 返回可见 schema（不含 `execute` 函数）。
++`ctx.tools.restrict(filter)` 对单个 agent 继承或导入的工具应用允许或拒绝掩码；掩码取交集，作用域注册保持可见，限制在 dispose（资源释放）时解除。`ctx.tools.importFrom(source, names)` 让作用域消费方添加已注册定义，但不导入来源的提示词 section 或 listener。它会先解析全部请求名称再改变目标，优先保留目标中已有定义，其次使用来源作用域的原始定义，并在名称未知时失败。导入定义以目标 Agent 身份执行且仍可受限制。`ctx.tools.get(name, scope)` 按一个作用域的视角解析工具。使用 Host 本地展示转换器的消费方如需匹配实际执行的定义，会传入发起调用的 agent。`ctx.tools.schemas(scope)` 返回可见 schema（不含 `execute` 函数）。
+ 
+ ### 对调用实施策略
+ 
+diff --git a/packages/core/tools/src/index.ts b/packages/core/tools/src/index.ts
+index 6be7be61e2..ea3c16634e 100644
+--- a/packages/core/tools/src/index.ts
++++ b/packages/core/tools/src/index.ts
+@@ -676,17 +676,17 @@ export interface Config {
+ }
+ 
+ /**
+- * Per-scope filter over global tools. Restrictions intersect and do not affect
+- * scoped registrations or the reserved PTC mode transport.
++ * Per-scope filter over inherited and imported tools. Restrictions intersect
++ * and do not affect scoped registrations or the reserved PTC mode transport.
+  */
+ export interface ToolRestriction {
+-  /** Global tool names that stay visible; everything else is removed. */
++  /** Inherited or imported tool names that stay visible; everything else is removed. */
+   readonly allow?: readonly string[]
+-  /** Global tool names removed from visibility. */
++  /** Inherited or imported tool names removed from visibility. */
+   readonly deny?: readonly string[]
+ }
+ 
+-/** One restriction compiled at registration for repeated live-global lookup. */
++/** One restriction compiled at registration for repeated inherited-capability lookup. */
+ interface CompiledToolRestriction {
+   readonly allow?: ReadonlySet<string>
+   readonly deny?: ReadonlySet<string>
+@@ -698,7 +698,7 @@ interface ToolView {
+   readonly visible: ReadonlyMap<string, ToolDefinition>
+   /** Pre-restriction capability names used by prompt-order validation. */
+   readonly knownNames: ReadonlySet<string>
+-  /** Current global names that a scoped restriction may name. */
++  /** Current inherited or imported names that a scoped restriction may name. */
+   readonly restrictableNames: ReadonlySet<string>
+ }
+ 
+@@ -714,6 +714,7 @@ export type ToolGuard = (execution: Readonly<ToolExecution>) => string | undefin
+ 
+ /** One scope's complete tool-registry contribution. */
+ class ToolLayer implements ScopeLayer {
++  readonly imports: NamedEntries<ToolDefinition>
+   readonly tools: NamedEntries<ToolDefinition>
+   readonly restrictions = new AnonymousEntries<CompiledToolRestriction>()
+   readonly guards = new AnonymousEntries<ToolGuard>()
+@@ -725,6 +726,7 @@ class ToolLayer implements ScopeLayer {
+   mode: ToolPresentationMode | undefined
+ 
+   constructor(scope: ScopeKey | undefined) {
++    this.imports = new NamedEntries(name => new Error(`tool "${name}" is already imported in this scope`))
+     this.tools = new NamedEntries(name => new Error(scope === undefined
+       ? `tool "${name}" is already registered (for a per-agent variant, register through that agent's \`agent.ctx\` instead)`
+       : `tool "${name}" is already registered in this scope`))
+@@ -732,11 +734,12 @@ class ToolLayer implements ScopeLayer {
+ 
+   /** Whether every contribution table in this aggregate layer is empty. */
+   isEmpty(): boolean {
+-    return this.tools.isEmpty() && this.restrictions.isEmpty() && this.guards.isEmpty()
++    return this.imports.isEmpty() && this.tools.isEmpty()
++      && this.restrictions.isEmpty() && this.guards.isEmpty()
+       && this.mode === undefined
+   }
+ 
+-  /** Whether every compiled restriction in this layer admits a global tool name. */
++  /** Whether every compiled restriction in this layer admits an inherited tool name. */
+   admits(name: string): boolean {
+     for (const filter of this.restrictions.values()) {
+       if ((filter.allow !== undefined && !filter.allow.has(name))
+@@ -814,6 +817,8 @@ export class ToolRuntime extends Service {
+     scope => new ToolLayer(scope),
+     () => { this.ctx.emit('tools/change') },
+   )
++  /** Every live registration, independent of its current scope visibility. */
++  private readonly registrations = new AnonymousEntries<ToolDefinition>()
+   /** Presentation for scopes that declare none; {@link presentAs} shadows it per scope. */
+   private readonly defaultMode: ToolPresentationMode
+   private readonly maxParallelSubCalls: number
+@@ -1062,16 +1067,71 @@ export class ToolRuntime extends Service {
+     }
+     return this.layers.effect(
+       this.ctx,
+-      layer => layer.tools.insert(name, definition),
++      (layer) => {
++        const removeTool = layer.tools.insert(name, definition)
++        const removeRegistration = this.registrations.append(definition)
++        return () => {
++          removeRegistration()
++          removeTool()
++        }
++      },
+       { label: 'tools.register()' },
+     )
+   }
+ 
+   /**
+-   * Restrict global tools for the calling agent scope. Empty filters, unknown
+-   * names, scope-local names, and reserved transport names fail. Restrictions
+-   * intersect; scoped registrations remain visible.
+-   * @param filter - global-tool mask: `allow` (keep only) and/or `deny` (remove).
++   * Import named tool definitions into the calling scope. Resolution prefers
++   * definitions already available to the destination, then the source scope's
++   * raw definitions, then any live registration. The complete request resolves
++   * before the destination changes. Imports remain subject to destination
++   * restrictions and execute for the destination Agent.
++   * @param source - context whose raw definitions have second priority.
++   * @param names - tool names to import; duplicates and existing destination names are ignored.
++   * @returns the exact disposer that removes definitions added by this call.
++   */
++  importFrom(source: Context, names: readonly string[]): () => void {
++    const scope = scopeOf(this.ctx)
++    if (scope === undefined) {
++      throw new Error('tools.importFrom() requires a scoped destination context (agent.ctx)')
++    }
++    const destination = this.rawDefinitions(scope)
++    const sourceRuntime = source.tools
++    const sourceDefinitions = sourceRuntime.rawDefinitions(scopeOf(source))
++    const pending = new Map<string, ToolDefinition>()
++    for (const name of new Set(names)) {
++      if (destination.has(name)) continue
++      const definition = sourceDefinitions.get(name)
++        ?? [...this.registrations.values(), ...sourceRuntime.registrations.values()]
++          .find(candidate => candidate.name === name)
++      if (definition === undefined) throw new ToolNotFoundError(name)
++      pending.set(name, definition)
++      destination.set(name, definition)
++    }
++    return this.layers.effect(
++      this.ctx,
++      (layer) => {
++        const disposers: (() => void)[] = []
++        try {
++          for (const [name, definition] of pending) {
++            disposers.push(layer.imports.insert(name, definition))
++          }
++        } catch (error: unknown) {
++          for (let index = disposers.length - 1; index >= 0; index -= 1) disposers[index]?.()
++          throw error
++        }
++        return () => {
++          for (let index = disposers.length - 1; index >= 0; index -= 1) disposers[index]?.()
++        }
++      },
++      { label: 'tools.importFrom()' },
++    )
++  }
++
++  /**
++   * Restrict inherited and imported tools for the calling agent scope. Empty
++   * filters, unknown names, scope-local registrations, and reserved transport
++   * names fail. Restrictions intersect; scoped registrations remain visible.
++   * @param filter - capability mask: `allow` (keep only) and/or `deny` (remove).
+    * @returns the exact disposer that lifts this restriction.
+    */
+   restrict(filter: ToolRestriction): () => void {
+@@ -1167,8 +1227,12 @@ export class ToolRuntime extends Service {
+     const inherited = new Map<string, ToolDefinition>(this.layers.global.tools.entries())
+     for (const layer of layers) {
+       if (layer === own) continue
++      for (const [name, definition] of layer.imports.entries()) inherited.set(name, definition)
+       for (const [name, definition] of layer.tools.entries()) inherited.set(name, definition)
+     }
++    if (own !== undefined) {
++      for (const [name, definition] of own.imports.entries()) inherited.set(name, definition)
++    }
+     const visible = new Map<string, ToolDefinition>()
+     const knownNames = new Set<string>()
+     const restrictableNames = new Set<string>()
+@@ -1198,6 +1262,16 @@ export class ToolRuntime extends Service {
+     return { visible, knownNames, restrictableNames }
+   }
+ 
++  /** Resolve raw registrations and imports for one scope without restrictions or transport insertion. */
++  private rawDefinitions(scope?: ScopeKey): Map<string, ToolDefinition> {
++    const definitions = new Map<string, ToolDefinition>(this.layers.global.tools.entries())
++    for (const layer of this.layers.chainLayers(scope)) {
++      for (const [name, definition] of layer.imports.entries()) definitions.set(name, definition)
++      for (const [name, definition] of layer.tools.entries()) definitions.set(name, definition)
++    }
++    return definitions
++  }
++
+   /**
+    * Look up a tool as one scope sees it (scoped
+    * shadows global; a restricted-away global reads as absent). Presenters pass
+diff --git a/packages/subagent/subagent/README.i18n.yaml b/packages/subagent/subagent/README.i18n.yaml
+index 0c480c9342..83e709c9c4 100644
+--- a/packages/subagent/subagent/README.i18n.yaml
++++ b/packages/subagent/subagent/README.i18n.yaml
+@@ -2,5 +2,5 @@
+ # side as of the last confirmed-consistent state. Both languages carry equal authority;
+ # after editing either side, bring the other along and re-record with:
+ #   pnpm run verify-translation-pairing --write packages/subagent/subagent/README.md
+-README.md: 4634f0a33f71709668732b7070a2bccded3db5c0
+-README.zh.md: d3d8a597f23153b0c82e663d98142a9966f48c22
++README.md: 8d0404374216d1d73cda4e0735d7cd81f57e9739
++README.zh.md: e0d9d72cabdca4daca3d9cb88abfdab5cd9e4d93
+diff --git a/packages/subagent/subagent/README.md b/packages/subagent/subagent/README.md
+index 4634f0a33f..8d04043742 100644
+--- a/packages/subagent/subagent/README.md
++++ b/packages/subagent/subagent/README.md
+@@ -56,7 +56,7 @@ At capacity, creation or cold resume rejects with `ACTIVATION_LIMIT_REACHED` (br
+ 
+ ### One-shot and continuable children
+ 
+-One-shot children run once and settle with a single result, plus an optional structured output and a safe diagnostic on failure. A start request may override the child Agent's provider, model, reasoning effort, and output-token limit through `agentOptions`; every requested option requires the provider's matching capability. Continuable children keep a durable session and accept later messages in order: the caller receives a stable child id, sends adjacent-Agent messages, and can interrupt the current turn without destroying the child. The tool row's `backgroundMode` picks the shape (`one-shot` by default, or `continuable` on providers that support it).
++One-shot children run once and settle with a single result, plus an optional structured output and a safe diagnostic on failure. A start request may override the child Agent's provider, model, reasoning effort, and output-token limit through `agentOptions`; every requested option requires the provider's matching capability. Continuable children keep a durable session and accept later messages in order: the caller receives a stable child id, sends adjacent-Agent messages, and can interrupt the current turn without destroying the child. A continuable request may select `agentPreset` and `additionalTools`; omission captures the parent's current preset, while an explicit selection and added tool names are persisted for fresh activation and cold resume. The tool row's `backgroundMode` picks the shape (`one-shot` by default, or `continuable` on providers that support it).
+ 
+ ### Messaging, interrupting, and discovering
+ 
+@@ -106,7 +106,7 @@ A request is validated against the provider's advertised capabilities, a durable
+ 
+ ### Continuable flow
+ 
+-The manager reserves a child identity, resolves the durable descriptor, creates (or cold-resumes) the child Agent, installs it in an Activation, and submits the prompt. Model-authored messages cross one parent/child edge through fixed Steer scheduling; browser human prompts choose Queue or best-effort Steer through an internal adapter, while other host protocols may retain Queue for distinct turns. A Session queue command admits a live subagent-owned Agent only from its own continuable descriptor. Settlement waits for Agent activity to finish, an empty Inbox, and no owned children, then flushes final Session state with admission open. Under the child lock, the manager revalidates the wake generation, Session sequence, Inbox, and owned children; the synchronous task entry of `Agent.runMaintenance()` claims the idle phase and closes the private subagent Inbox in the same JavaScript turn before handle disposal. An absent direct-child Activation cold-resumes from the persisted session. When a resident Activation settles, the manager tells the child's direct parent in the parent's own turn stream.
++The manager reserves a child identity, resolves the durable descriptor, captures the requested preset and added tool names, creates (or cold-resumes) the child Agent, installs it in an Activation, and submits the prompt. An explicit preset is mounted for the child; added tool definitions are imported before the child's tool restriction is applied. Missing presets or tool definitions reject reconstruction. Released version-3 descriptors retain parent-preset inheritance, private version-4 records normalize their flat selection, and current version-5 records store nested composition. Model-authored messages cross one parent/child edge through fixed Steer scheduling; browser human prompts choose Queue or best-effort Steer through an internal adapter, while other host protocols may retain Queue for distinct turns. A Session queue command admits a live subagent-owned Agent only from its own continuable descriptor. Settlement waits for Agent activity to finish, an empty Inbox, and no owned children, then flushes final Session state with admission open. Under the child lock, the manager revalidates the wake generation, Session sequence, Inbox, and owned children; the synchronous task entry of `Agent.runMaintenance()` claims the idle phase and closes the private subagent Inbox in the same JavaScript turn before handle disposal. An absent direct-child Activation cold-resumes from the persisted session. When a resident Activation settles, the manager tells the child's direct parent in the parent's own turn stream.
+ 
+ Successful local child creation appends a `subagent/catalog` fact to the parent Session. One-shot creation records it after the provider returns; continuable creation records it after initial inbox admission and before returning the child id. Failure releases the child without publishing a compensating catalog event. A one-shot catalog append failure handles the run’s result rejection and preserves the catalog error; disposal failures are logged separately. The `subagentCatalog` projection excludes fork-inherited facts and exposes a direct-child list through `projections.values.subagentCatalog` in Session observations and client snapshots. Invalid own catalog payloads, including unsupported versions, reject projection restoration. Its immutable storage and checkpoint validation use [`dsh-chunked-list`](../../util/chunked-list/README.md). Its view preserves parent catalog event order in O(D) time for D facts. [The parent-catalog decision](../../../.agents/notes/implemented/architecture/2026-09-01-parent-owned-subagent-catalog.md) owns ordering, persistence costs, and alternatives.
+ 
+@@ -115,7 +115,7 @@ Successful local child creation appends a `subagent/catalog` fact to the parent
+ - **Publication is the boundary** — before it the provider owns the setup and must roll back on failure; after it the caller owns the run and must dispose it.
+ - **Registration is effect-scoped** — removing a provider blocks new starts but never revokes accepted runs.
+ - **Agent-message authority is exact adjacency** — `sendMessage()` requires the exact live sender; every sender may target a direct continuable child, while only a sender with a resident continuable Activation may target its direct parent.
+-- **The descriptor is log-only** — a session event absent from model history and retained across compaction; a continuable descriptor records the resolved child provider, model, and reasoning effort explicitly for cold resume.
++- **The descriptor is log-only** — a session event absent from model history and retained across compaction; a continuable descriptor records the resolved child provider, model, reasoning effort, preset selection, and additional tool names explicitly for cold resume.
+ 
+ </details>
+ 
+diff --git a/packages/subagent/subagent/README.zh.md b/packages/subagent/subagent/README.zh.md
+index d3d8a597f2..e0d9d72cab 100644
+--- a/packages/subagent/subagent/README.zh.md
++++ b/packages/subagent/subagent/README.zh.md
+@@ -56,7 +56,7 @@ kind: "package-reference"
+ 
+ ### 一次性与可继续子级
+ 
+-一次性子 agent 只运行一次，并以单个结果结算，可附带可选的结构化输出与失败时的安全诊断。启动请求可以通过 `agentOptions` 覆盖子 Agent 的提供方、模型、推理强度与输出 token 上限；每个请求的选项都要求提供方声明对应能力。可继续子 agent 保留持久会话并按顺序接受后续消息：调用方收到稳定的子 agent id、发送相邻 Agent 消息，并可中断当前轮次而不销毁子 agent。工具行的 `backgroundMode` 选择形态（默认 `one-shot`，或在支持的提供方上使用 `continuable`）。
++一次性子 agent 只运行一次，并以单个结果结算，可附带可选的结构化输出与失败时的安全诊断。启动请求可以通过 `agentOptions` 覆盖子 Agent 的提供方、模型、推理强度与输出 token 上限；每个请求的选项都要求提供方声明对应能力。可继续子 agent 保留持久会话并按顺序接受后续消息：调用方收到稳定的子 agent id、发送相邻 Agent 消息，并可中断当前轮次而不销毁子 agent。可继续请求可选择 `agentPreset` 与 `additionalTools`；省略 preset 会捕获 parent 当前 preset，显式选择与新增工具名称则会持久化，用于首次 Activation 与冷恢复。工具行的 `backgroundMode` 选择形态（默认 `one-shot`，或在支持的提供方上使用 `continuable`）。
+ 
+ ### 消息、中断与发现
+ 
+@@ -106,7 +106,7 @@ kind: "package-reference"
+ 
+ ### 可继续流程
+ 
+-管理器预留 child 身份、解析持久化描述符、创建（或冷恢复）child、把它安装进 Activation 并提交提示词。模型编写的消息通过固定 Steer 调度跨一条 parent/child 边；浏览器人类 prompt 通过内部适配器选择 Queue 或 best-effort Steer，其他 host 协议仍可保留 Queue 以创建独立轮次。Session queue command 仅根据 child 自身的 continuable descriptor 准入在线 subagent-owned Agent。Settlement 会等待 Agent 活动结束、Inbox 为空且没有所拥有子级，再在准入开放时 flush 最终 Session 状态。管理器随后在 child lock 内重新验证 wake generation、Session 序号、Inbox 与所拥有子级；`Agent.runMaintenance()` 的同步 task 入口会占用 idle 阶段，并在同一个 JavaScript turn 内关闭私有 subagent Inbox，然后才释放句柄。直接 child 不存在 Activation 时会从持久化会话冷恢复。当驻留 Activation 结算时，管理器会在 parent 自身的轮次流中告知该 child 的直接 parent。
++管理器预留 child 身份、解析持久化描述符、捕获所请求的 preset 与新增工具名称、创建（或冷恢复）child、把它安装进 Activation 并提交提示词。显式 preset 会为 child 挂载；新增工具定义会在应用 child 工具限制前导入。缺少 preset 或工具定义会拒绝重建。已发布的 version-3 描述符保留 parent preset 继承，私有 version-4 记录会规范化其扁平选择，当前 version-5 记录保存嵌套 composition。模型编写的消息通过固定 Steer 调度跨一条 parent/child 边；浏览器人类 prompt 通过内部适配器选择 Queue 或 best-effort Steer，其他 host 协议仍可保留 Queue 以创建独立轮次。Session queue command 仅根据 child 自身的 continuable descriptor 准入在线 subagent-owned Agent。Settlement 会等待 Agent 活动结束、Inbox 为空且没有所拥有子级，再在准入开放时 flush 最终 Session 状态。管理器随后在 child lock 内重新验证 wake generation、Session 序号、Inbox 与所拥有子级；`Agent.runMaintenance()` 的同步 task 入口会占用 idle 阶段，并在同一个 JavaScript turn 内关闭私有 subagent Inbox，然后才释放句柄。直接 child 不存在 Activation 时会从持久化会话冷恢复。当驻留 Activation 结算时，管理器会在 parent 自身的轮次流中告知该 child 的直接 parent。
+ 
+ 本地子级创建成功时，父 Session 追加一条 `subagent/catalog` 事实。一次性创建在提供方返回后记录；可继续创建在初始 inbox 准入后、返回子级 id 前记录。失败会释放子级，不发布补偿性目录事件。一次性目录追加失败时会处理 run 的结果拒绝，并保留目录错误；资源释放失败会单独记录。`subagentCatalog` projection 排除 fork 继承的事实，通过 Session 观察和客户端快照中的 `projections.values.subagentCatalog` 暴露直接子级列表。无效的自身 catalog payload（包括不支持的版本）会使 projection 恢复失败。其不可变存储和检查点校验使用 [`dsh-chunked-list`](../../util/chunked-list/README.zh.md)。其视图对 D 条事实以 O(D) 时间保留父目录事件顺序。[父目录决策](../../../.agents/notes/implemented/architecture/2026-09-01-parent-owned-subagent-catalog.zh.md) 说明排序、持久化成本和替代方案。
+ 
+@@ -115,7 +115,7 @@ kind: "package-reference"
+ - **发布即边界**——发布前提供方拥有设置并须在失败时回滚；发布后调用方拥有运行并须 dispose（资源释放）它。
+ - **注册受 effect 作用域约束**——移除提供方会阻止新启动，但绝不撤销已接受的运行。
+ - **Agent 消息权限基于确切相邻关系**——`sendMessage()` 要求确切在线 sender；每个 sender 都可以指定直接可继续 child，只有具备驻留可继续 Activation 的 sender 可以指定自己的直接 parent。
+-- **描述符仅进日志**——它是会话事件，不进入模型历史，并跨压缩（compaction）保留；可继续描述符会显式记录解析后的子级提供方、模型与推理强度，用于冷恢复。
++- **描述符仅进日志**——它是会话事件，不进入模型历史，并跨压缩（compaction）保留；可继续描述符会显式记录解析后的子级提供方、模型、推理强度、preset 选择与新增工具名称，用于冷恢复。
+ 
+ </details>
+ 
+diff --git a/packages/subagent/subagent/src/child-agent.ts b/packages/subagent/subagent/src/child-agent.ts
+index 1455f5037c..3a22e0a96a 100644
+--- a/packages/subagent/subagent/src/child-agent.ts
++++ b/packages/subagent/subagent/src/child-agent.ts
+@@ -28,6 +28,7 @@ import type {} from '@deepseek-ai/dsh-permission-presets'
+ // them through the tool registry's global layer.
+ import type {} from '@deepseek-ai/dsh-agent-presets'
+ import { delegationDepthOf } from './depth.ts'
++import type { ContinuablePresetComposition, ContinuableSubagentDescriptorData } from './descriptor.ts'
+ 
+ /** Thrown when starting a child would exceed the requested depth cap. */
+ export class SubagentDepthError extends Error {
+@@ -164,6 +165,57 @@ export interface ChildComposition {
+   readonly toolFilter?: ToolRestriction | undefined
+ }
+ 
++/** Durable composition reconstructed for every continuable child activation. */
++export type ContinuableChildComposition = ChildComposition & (
++  | { readonly kind: 'inherit' }
++  | { readonly kind: 'explicit'; readonly preset: ContinuablePresetComposition }
++)
++
++/**
++ * Resolve the recorded composition's inheritance policy before activation.
++ * @param descriptor - normalized durable child descriptor.
++ * @returns explicit captured selection or the released parent-join policy.
++ */
++export function resolveContinuableChildComposition(descriptor: ContinuableSubagentDescriptorData): ContinuableChildComposition {
++  const overrides = { persona: descriptor.persona, toolFilter: descriptor.toolFilter }
++  return descriptor.composition === undefined
++    ? { kind: 'inherit', ...overrides }
++    : { kind: 'explicit', preset: descriptor.composition, ...overrides }
++}
++
++/**
++ * Reconstruct a continuable child's captured preset and tool additions.
++ * Missing presets or registered tools reject creation or cold resume. Imported
++ * definitions execute on behalf of the child; source preset prompt sections
++ * and listeners are not imported.
++ * @param childCtx - the unpublished child's scoped creation context.
++ * @param parent - the live parent supplying preferred tool registrations.
++ * @param composition - durable child composition, independent of the parent's current preset.
++ * @returns completion of preset mounting and scoped tool setup.
++ */
++export async function applyContinuableChildComposition(
++  childCtx: Context,
++  parent: Agent,
++  composition: ContinuableChildComposition,
++): Promise<void> {
++  if (composition.kind === 'inherit') {
++    applyChildComposition(childCtx, parent, composition)
++    return
++  }
++  const { agentPreset, additionalTools } = composition.preset
++  if (agentPreset !== undefined) {
++    const presets = childCtx.get('agentPresets')
++    if (presets === undefined) {
++      throw new Error(`subagent preset "${agentPreset}" requires agent-presets`)
++    }
++    await presets.mount(childCtx, agentPreset)
++  }
++  if (additionalTools?.length) {
++    childCtx.tools.importFrom(parent.ctx, additionalTools)
++  }
++  applyChildOverrides(childCtx, composition)
++}
++
+ /**
+  * Model-facing delegation-scope statement for every in-process child. A
+  * runtime-context contribution rather than a system-prompt section, so the
+@@ -179,8 +231,9 @@ export const SUBAGENT_DELEGATION_CONTEXT
+  * Compose one child inside its creation window: join its parent's preset,
+  * register the fixed delegation-scope statement, then apply the child's own
+  * shadowing persona section and tool restriction, all owned by the child's
+- * scope and therefore invisible to its parent and siblings. Creation and cold
+- * resume both pass through here.
++ * scope and therefore invisible to its parent and siblings. One-shot
++ * children pass through here; continuable children reconstruct their
++ * captured preset through {@link applyContinuableChildComposition}.
+  *
+  * The join comes first and the child's own registrations second, which is the
+  * order the layering already implies — the nearest scope wins a name, and a
+@@ -203,6 +256,11 @@ export function applyChildComposition(
+   composition: ChildComposition,
+ ): void {
+   childCtx.get('agentPresets')?.composeFrom(childCtx, parent.ctx)
++  applyChildOverrides(childCtx, composition)
++}
++
++/** Install child-local prompt and tool restrictions after its base composition. */
++function applyChildOverrides(childCtx: Context, composition: ChildComposition): void {
+   childCtx.systemPrompt.context({
+     name: 'subagent:delegation',
+     order: childCtx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION'),
+diff --git a/packages/subagent/subagent/src/continuation-activation.ts b/packages/subagent/subagent/src/continuation-activation.ts
+index d995e9f2b4..098012e49a 100644
+--- a/packages/subagent/subagent/src/continuation-activation.ts
++++ b/packages/subagent/subagent/src/continuation-activation.ts
+@@ -24,12 +24,11 @@ import type {
+   SessionLogOffset as SessionLogOffsetType,
+   UserMessage,
+ } from '@deepseek-ai/dsh-session'
+-import type { ToolRestriction } from '@deepseek-ai/dsh-tools'
+ import {
+   appendDelegatedPolicyOverrides,
+-  applyChildComposition,
++  applyContinuableChildComposition,
+ } from './child-agent.ts'
+-import type { DelegatedPolicyOverrides } from './child-agent.ts'
++import type { ContinuableChildComposition, DelegatedPolicyOverrides } from './child-agent.ts'
+ import { createSettlementMessage } from './continuation-messages.ts'
+ import type { SubagentDescriptorData } from './descriptor.ts'
+ import { SubagentError } from './error.ts'
+@@ -126,7 +125,7 @@ export interface MaterializeInputs {
+     descriptor: SubagentDescriptorData
+   }
+   agentOptions: AgentOptions
+-  composition: { persona?: string | undefined; toolFilter?: ToolRestriction | undefined }
++  composition: ContinuableChildComposition
+   signal: AbortSignal
+ }
+ 
+@@ -620,14 +619,14 @@ export class ContinuableActivationRegistry {
+   ): Promise<Activation> {
+     const { childId, provider, parent, create } = inputs
+     inputs.signal.throwIfAborted()
+-    const setup = (childCtx: Context, child: Agent): void => {
++    const setup = async (childCtx: Context, child: Agent): Promise<void> => {
+       // Only fresh creation appends the descriptor and delegated policy after
+       // the inherited marker; a cold resume replays those persisted events.
+       if (create !== undefined) {
+         child.session.append('subagent/descriptor', create.descriptor)
+         appendDelegatedPolicyOverrides(child.session, create.delegatedPolicies)
+       }
+-      applyChildComposition(childCtx, parent, inputs.composition)
++      await applyContinuableChildComposition(childCtx, parent, inputs.composition)
+     }
+     const observer = this.observeActivation(provider, childId, parent)
+     const handle: AgentHandle = create === undefined
+diff --git a/packages/subagent/subagent/src/continuation.ts b/packages/subagent/subagent/src/continuation.ts
+index 87fae7096a..8c1bf3401f 100644
+--- a/packages/subagent/subagent/src/continuation.ts
++++ b/packages/subagent/subagent/src/continuation.ts
+@@ -28,6 +28,7 @@ import {
+   captureDelegatedPolicyOverrides,
+   resolveChildAgentOptions,
+   resolveChildDepth,
++  resolveContinuableChildComposition,
+ } from './child-agent.ts'
+ import {
+   ContinuableActivationRegistry,
+@@ -116,6 +117,7 @@ export class SubagentContinuationManager {
+     const agentProvider = agentOptions.provider
+     const agentModel = agentOptions.model
+     const agentReasoningEffort = agentOptions.reasoningEffort
++    const agentPreset = request.agentPreset ?? parent.ctx.get('agentPresets')?.composedPreset(parent.ctx)
+     const descriptor = snapshotSubagentDescriptor({
+       mode: 'continuable',
+       provider: spec.provider,
+@@ -123,12 +125,20 @@ export class SubagentContinuationManager {
+       ...agentProvider !== undefined ? { agentProvider } : {},
+       ...agentModel !== undefined ? { agentModel } : {},
+       ...agentReasoningEffort !== undefined ? { agentReasoningEffort } : {},
++      composition: {
++        ...agentPreset !== undefined ? { agentPreset } : {},
++        ...request.additionalTools !== undefined ? { additionalTools: request.additionalTools } : {},
++      },
+       ...request.persona !== undefined ? { persona: request.persona } : {},
+       ...request.toolFilter !== undefined ? { toolFilter: request.toolFilter } : {},
+     })
+     // Capture before the first await: a later parent switch belongs to the
+     // parent's future, not to this child.
+     const delegatedPolicies = captureDelegatedPolicyOverrides(parent)
++    const meta = {
++      ...childSessionMeta(parent, childDepth, false),
++      ...agentPreset !== undefined ? { agentPreset } : {},
++    }
+ 
+     // An idle continuation-managed parent must not settle while a caller is
+     // still creating its child. A turn-scoped delegation does not need this,
+@@ -164,13 +174,13 @@ export class SubagentContinuationManager {
+           parent,
+           create: {
+             seed,
+-            meta: childSessionMeta(parent, childDepth, prepared.seed !== undefined),
++            meta: { ...meta, isSeeded: prepared.seed !== undefined },
+             inheritedEventCount,
+             delegatedPolicies,
+             descriptor,
+           },
+           agentOptions,
+-          composition: { persona: request.persona, toolFilter: request.toolFilter },
++          composition: resolveContinuableChildComposition(descriptor),
+           signal: spec.signal,
+         })
+         const childHeader = activation.handle.agent.session.header
+@@ -444,7 +454,7 @@ export class SubagentContinuationManager {
+             ? { reasoningEffort: ReasoningEffortId(descriptor.agentReasoningEffort) }
+             : {},
+         },
+-        composition: { persona: descriptor.persona, toolFilter: descriptor.toolFilter },
++        composition: resolveContinuableChildComposition(descriptor),
+         signal: options.signal,
+       })
+     } catch (error: unknown) {
+diff --git a/packages/subagent/subagent/src/descriptor.ts b/packages/subagent/subagent/src/descriptor.ts
+index de9191cc50..3c70c14898 100644
+--- a/packages/subagent/subagent/src/descriptor.ts
++++ b/packages/subagent/subagent/src/descriptor.ts
+@@ -8,7 +8,7 @@
+  * The descriptor deliberately snapshots explicit fields rather than the
+  * merge-extensible `AgentOptions` object: an unrelated extension value cannot
+  * make continuation fail merely because it is not JSON, and later composition
+- * inputs require a deliberate {@link SUBAGENT_DESCRIPTOR_VERSION} change. It
++ * inputs require an explicit persistence declaration. It
+  * omits `subagentDepth` — cold resume trusts the persisted header's
+  * `delegationDepth` as the monotone floor — and `outputSchema`, which belongs
+  * to one activation's result contract rather than durable child composition.
+@@ -41,11 +41,18 @@ declare module '@deepseek-ai/dsh-session/types' {
+ 
+ /**
+  * The current descriptor format version, stamped into every appended
+- * `subagent/descriptor` event and required verbatim by {@link foldSubagentDescriptor}.
+- * Supporting another composition input is a deliberate version change, never
+- * an implicit extra field.
++ * `subagent/descriptor` event. The reader also normalizes deployed private
++ * version 4 records into this representation.
+  */
+-export const SUBAGENT_DESCRIPTOR_VERSION = 3
++export const SUBAGENT_DESCRIPTOR_VERSION = 5
++
++/** Captured preset and tool additions; an empty object explicitly selects no preset. */
++export interface ContinuablePresetComposition {
++  /** Captured preset id. */
++  readonly agentPreset?: string
++  /** Tool names imported before child-local restrictions. */
++  readonly additionalTools?: readonly string[]
++}
+ 
+ /** Fields shared by every supported `subagent/descriptor` payload. */
+ interface SubagentDescriptorBase {
+@@ -79,6 +86,8 @@ export interface ContinuableSubagentDescriptorData extends SubagentDescriptorBas
+   readonly agentModel?: string
+   /** Resolved child `agentOptions.reasoningEffort`, when one was declared. */
+   readonly agentReasoningEffort?: ReasoningEffortId
++  /** Explicit composition; absent released records join the live parent's preset. */
++  readonly composition?: ContinuablePresetComposition
+   /** Per-child persona that shadows the deployment persona on resume. */
+   readonly persona?: string
+   /** Child tool scoping reapplied on resume. */
+@@ -116,6 +125,8 @@ export interface ContinuableSubagentDescriptorInput extends SubagentDescriptorIn
+   readonly agentModel?: string
+   /** Requested child `agentOptions.reasoningEffort`. */
+   readonly agentReasoningEffort?: ReasoningEffortId
++  /** Captured composition; omission writes an explicit empty selection. */
++  readonly composition?: ContinuablePresetComposition
+   /** Requested per-child persona. */
+   readonly persona?: string
+   /** Requested child tool scoping. */
+@@ -139,9 +150,17 @@ const CONTINUABLE_DESCRIPTOR_KEYS = new Set([
+   'agentProvider',
+   'agentModel',
+   'agentReasoningEffort',
++  'composition',
+   'persona',
+   'toolFilter',
+ ])
++const PRIVATE_V4_DESCRIPTOR_KEYS = new Set([
++  ...[...CONTINUABLE_DESCRIPTOR_KEYS].filter(key => key !== 'composition'),
++  'agentPreset',
++  'additionalTools',
++])
++const RELEASED_V3_DESCRIPTOR_KEYS = new Set([...CONTINUABLE_DESCRIPTOR_KEYS].filter(key => key !== 'composition'))
++const COMPOSITION_KEYS = new Set(['agentPreset', 'additionalTools'])
+ const TOOL_FILTER_KEYS = new Set(['allow', 'deny'])
+ 
+ /** Whether a persisted JSON value is an object record. */
+@@ -167,16 +186,16 @@ function optionalString(value: Record<string, unknown>, key: string): string | u
+   return field
+ }
+ 
+-/** Read one optional string-array field from a persisted tool restriction. */
+-function optionalStringArray(value: Record<string, unknown>, key: string): string[] | undefined {
++/** Read one optional string-array field from a persisted descriptor or restriction. */
++function optionalStringArray(value: Record<string, unknown>, key: string, path = key): string[] | undefined {
+   if (!Object.hasOwn(value, key)) return undefined
+   const field = value[key]
+   if (!Array.isArray(field)) {
+-    throw new Error(`persisted subagent descriptor toolFilter.${key} must be an array of strings`)
++    throw new Error(`persisted subagent descriptor ${path} must be an array of strings`)
+   }
+   const items: unknown[] = field
+   if (items.some(item => typeof item !== 'string')) {
+-    throw new Error(`persisted subagent descriptor toolFilter.${key} must be an array of strings`)
++    throw new Error(`persisted subagent descriptor ${path} must be an array of strings`)
+   }
+   return items as string[]
+ }
+@@ -187,8 +206,8 @@ function parseToolFilter(value: unknown): ToolRestriction {
+     throw new Error('persisted subagent descriptor toolFilter must be an object')
+   }
+   assertKnownKeys(value, TOOL_FILTER_KEYS, 'toolFilter')
+-  const allow = optionalStringArray(value, 'allow')
+-  const deny = optionalStringArray(value, 'deny')
++  const allow = optionalStringArray(value, 'allow', 'toolFilter.allow')
++  const deny = optionalStringArray(value, 'deny', 'toolFilter.deny')
+   if (allow === undefined && deny === undefined) {
+     throw new Error('persisted subagent descriptor toolFilter must declare allow and/or deny')
+   }
+@@ -198,6 +217,18 @@ function parseToolFilter(value: unknown): ToolRestriction {
+   }
+ }
+ 
++/** Validate the captured preset selection at the durable JSON reader. */
++function parseComposition(value: unknown): ContinuablePresetComposition {
++  if (!isRecord(value)) throw new Error('persisted subagent descriptor composition must be an object')
++  assertKnownKeys(value, COMPOSITION_KEYS, 'composition')
++  const agentPreset = optionalString(value, 'agentPreset')
++  const additionalTools = optionalStringArray(value, 'additionalTools', 'composition.additionalTools')
++  return {
++    ...agentPreset !== undefined ? { agentPreset } : {},
++    ...additionalTools !== undefined ? { additionalTools } : {},
++  }
++}
++
+ /** Validate one persisted descriptor payload for the current runtime. */
+ function parseSubagentDescriptor(value: unknown): SubagentDescriptorData | undefined {
+   if (!isRecord(value)) {
+@@ -207,15 +238,18 @@ function parseSubagentDescriptor(value: unknown): SubagentDescriptorData | undef
+   if (typeof version !== 'number') {
+     throw new Error('persisted subagent descriptor version must be a number')
+   }
+-  if (version !== SUBAGENT_DESCRIPTOR_VERSION) return undefined
++  if (version !== SUBAGENT_DESCRIPTOR_VERSION && version !== 3 && version !== 4) return undefined
+ 
+   const mode = value['mode']
+   if (mode !== 'one-shot' && mode !== 'continuable') {
+     throw new Error('persisted subagent descriptor mode must be "one-shot" or "continuable"')
+   }
++  if (version === 4 && mode === 'one-shot') return undefined
+   assertKnownKeys(
+     value,
+-    mode === 'one-shot' ? ONE_SHOT_DESCRIPTOR_KEYS : CONTINUABLE_DESCRIPTOR_KEYS,
++    mode === 'one-shot' ? ONE_SHOT_DESCRIPTOR_KEYS
++      : version === 3 ? RELEASED_V3_DESCRIPTOR_KEYS
++        : version === 4 ? PRIVATE_V4_DESCRIPTOR_KEYS : CONTINUABLE_DESCRIPTOR_KEYS,
+     'payload',
+   )
+   const provider = value['provider']
+@@ -242,6 +276,13 @@ function parseSubagentDescriptor(value: unknown): SubagentDescriptorData | undef
+   const toolFilter = Object.hasOwn(value, 'toolFilter')
+     ? parseToolFilter(value['toolFilter'])
+     : undefined
++  // Private v4 encoded explicit selection in flat fields, including their absence.
++  const composition = version === 4
++    ? parseComposition({
++      ...Object.hasOwn(value, 'agentPreset') ? { agentPreset: value['agentPreset'] } : {},
++      ...Object.hasOwn(value, 'additionalTools') ? { additionalTools: value['additionalTools'] } : {},
++    })
++    : version === 3 ? undefined : parseComposition(value['composition'])
+   return {
+     version: SUBAGENT_DESCRIPTOR_VERSION,
+     mode,
+@@ -250,6 +291,7 @@ function parseSubagentDescriptor(value: unknown): SubagentDescriptorData | undef
+     ...agentProvider !== undefined ? { agentProvider } : {},
+     ...agentModel !== undefined ? { agentModel } : {},
+     ...agentReasoningEffort !== undefined ? { agentReasoningEffort } : {},
++    ...composition !== undefined ? { composition } : {},
+     ...persona !== undefined ? { persona } : {},
+     ...toolFilter !== undefined ? { toolFilter } : {},
+   }
+@@ -292,6 +334,7 @@ export function snapshotSubagentDescriptor(input: SubagentDescriptorInput): Suba
+       ...input.agentProvider !== undefined ? { agentProvider: input.agentProvider } : {},
+       ...input.agentModel !== undefined ? { agentModel: input.agentModel } : {},
+       ...input.agentReasoningEffort !== undefined ? { agentReasoningEffort: input.agentReasoningEffort } : {},
++      composition: input.composition ?? {},
+       ...input.persona !== undefined ? { persona: input.persona } : {},
+       ...input.toolFilter !== undefined ? { toolFilter: input.toolFilter } : {},
+     }
+@@ -309,8 +352,7 @@ export function snapshotSubagentDescriptor(input: SubagentDescriptorInput): Suba
+  * composition.
+  * @param events - the loaded child session events.
+  * @returns the descriptor, or `undefined` when the log has none or its
+- *   version is not {@link SUBAGENT_DESCRIPTOR_VERSION} (the child cannot be
+- *   classified by this runtime).
++ *   version is unsupported (the child cannot be classified by this runtime).
+  * @throws when a current-version persisted payload does not match its complete
+  *   declared schema.
+  */
+diff --git a/packages/subagent/subagent/src/index.ts b/packages/subagent/subagent/src/index.ts
+index 5d2941be6a..6bc67c00d9 100644
+--- a/packages/subagent/subagent/src/index.ts
++++ b/packages/subagent/subagent/src/index.ts
+@@ -105,6 +105,7 @@ export {
+   SUBAGENT_DESCRIPTOR_VERSION,
+ } from './descriptor.ts'
+ export type {
++  ContinuablePresetComposition,
+   ContinuableSubagentDescriptorData,
+   ContinuableSubagentDescriptorInput,
+   OneShotSubagentDescriptorData,
+@@ -118,14 +119,16 @@ export { assertSubagentMaxDepth, delegationDepthOf } from './depth.ts'
+ export {
+   appendDelegatedPolicyOverrides,
+   applyChildComposition,
++  applyContinuableChildComposition,
+   captureDelegatedPolicyOverrides,
+   childSessionMeta,
+   parentAgentOptionsForDelegation,
+   resolveChildAgentOptions,
+   resolveChildDepth,
++  resolveContinuableChildComposition,
+   SubagentDepthError,
+ } from './child-agent.ts'
+-export type { ChildComposition, DelegatedPolicyOverrides } from './child-agent.ts'
++export type { ChildComposition, ContinuableChildComposition, DelegatedPolicyOverrides } from './child-agent.ts'
+ export type { AgentMessageSource, SubagentSettledMessageSource } from './continuation-messages.ts'
+ export type * from './control-types.ts'
+ export type { SubagentDescendantListEntry } from './list-children.ts'
+diff --git a/packages/subagent/subagent/src/types.ts b/packages/subagent/subagent/src/types.ts
+index 1b9ce56c3f..2a51f4de45 100644
+--- a/packages/subagent/subagent/src/types.ts
++++ b/packages/subagent/subagent/src/types.ts
+@@ -44,7 +44,12 @@ export interface ContinuableStartSpec {
+    * The delegation request. The manager reserves the stable child id, resolves
+    * the durable descriptor, and composes the child itself.
+    */
+-  readonly request: Omit<SubagentStartRequest, 'label' | 'signal' | 'outputSchema'>
++  readonly request: Omit<SubagentStartRequest, 'label' | 'signal' | 'outputSchema'> & {
++    /** Child preset id; omission captures the parent's current preset at admission. */
++    readonly agentPreset?: string
++    /** Runtime-registered tools supplementing the child preset, including parent-hidden tools. */
++    readonly additionalTools?: readonly string[]
++  }
+   /** Caller cancellation, owning the operation only until inbox acceptance. */
+   readonly signal: AbortSignal
+ }
+diff --git a/packages/subagent/subagent/tests/continuation.spec.ts b/packages/subagent/subagent/tests/continuation.spec.ts
+index 7f37523cd7..cd658f825b 100644
+--- a/packages/subagent/subagent/tests/continuation.spec.ts
++++ b/packages/subagent/subagent/tests/continuation.spec.ts
+@@ -595,6 +595,7 @@ describe('SubagentRuntime.startContinuable', () => {
+       label: 'child task',
+       agentProvider: 'mock',
+       agentModel: 'mock',
++      composition: {},
+     })
+     // Model-hidden: the descriptor never carries surface metadata.
+     expect('surfaceOp' in descriptor).toBe(false)
+@@ -784,6 +785,7 @@ describe('SubagentRuntime.startContinuable', () => {
+       mode: 'continuable',
+       provider: 'spawn',
+       label: 'child task',
++      composition: {},
+     })
+     await drainManager(ctx)
+   })
+@@ -819,6 +821,7 @@ describe('SubagentRuntime.startContinuable', () => {
+         provider: 'spawn',
+         label: 'child task',
+         toolFilter: { deny: ['noop'] },
++        composition: {},
+       })
+     await drainManager(ctx)
+   })
+diff --git a/packages/subagent/subagent/tests/list-children.spec.ts b/packages/subagent/subagent/tests/list-children.spec.ts
+index 2794f825bd..48edbef77d 100644
+--- a/packages/subagent/subagent/tests/list-children.spec.ts
++++ b/packages/subagent/subagent/tests/list-children.spec.ts
+@@ -187,7 +187,7 @@ function childEvents(descriptor: unknown): SessionEvent[] {
+ }
+ 
+ function descriptorPayload(label: string, version = SUBAGENT_DESCRIPTOR_VERSION) {
+-  return { version, mode: 'continuable' as const, provider: 'spawn', label }
++  return { version, mode: 'continuable' as const, provider: 'spawn', label, composition: {} }
+ }
+ 
+ declare module '@deepseek-ai/dsh-session-projection/types' {
+@@ -728,6 +728,7 @@ describe('SubagentRuntime.listChildren', () => {
+       mode: 'continuable',
+       provider: 'not-mounted',
+       label: 'orphan provider',
++      composition: {},
+     }))
+     const entries = await ctx.subagents.listChildren(parent.id)
+     expect(entries).toEqual([
+diff --git a/packages/subagent/subagent/tests/service.spec.ts b/packages/subagent/subagent/tests/service.spec.ts
+index f40fc11dff..73dc624f15 100644
+--- a/packages/subagent/subagent/tests/service.spec.ts
++++ b/packages/subagent/subagent/tests/service.spec.ts
+@@ -411,6 +411,7 @@ describe('subagent descriptors', () => {
+       agentProvider: 'deepseek',
+       agentModel: 'chat',
+       agentReasoningEffort: ReasoningEffortId('high'),
++      composition: {},
+       persona: 'reviewer',
+       toolFilter: { allow: ['read'], deny: ['bash'] },
+     }
+@@ -431,6 +432,7 @@ describe('subagent descriptors', () => {
+         mode: 'continuable',
+         provider: 'spawn',
+         label: 'l',
++        composition: {},
+         toolFilter: { allow: ['read'] },
+       }),
+     ])).toMatchObject({ toolFilter: { allow: ['read'] } })
+@@ -440,6 +442,7 @@ describe('subagent descriptors', () => {
+         mode: 'continuable',
+         provider: 'spawn',
+         label: 'l',
++        composition: {},
+         toolFilter: { deny: ['bash'] },
+       }),
+     ])).toMatchObject({ toolFilter: { deny: ['bash'] } })

@@ -1,7 +1,7 @@
 {
   "$schema": "meta-intent/0.2/state",
   "id": "dsh-spawn-agent",
-  "revision": "0.1.0-draft.7",
+  "revision": "0.1.0-draft.8",
   "status": "draft",
   "document": "STATE.md",
   "logs": [
@@ -9,7 +9,8 @@
     "../logs/2026-09-01-lenient-model-selection.md",
     "../logs/2026-09-06-maintenance-map.md",
     "../logs/2026-09-07-workspace-operations.md",
-    "../logs/2026-09-20-host-composition-consumer.md"
+    "../logs/2026-09-20-host-composition-consumer.md",
+    "../logs/2026-09-20-warm-independent-host-composition.md"
   ],
   "protocol": {
     "id": "meta-intent",
@@ -25,7 +26,7 @@
       "kind": "git-repository",
       "uri": "https://github.com/deepseek-ai/deepseek-harness.git",
       "revision": "ddefc45fbc7f8e46dd73185e68295696d1297887",
-      "scope": "dsh-v0.1.6-alpha.2-official-baseline-requires-integrated-continuable-composition"
+      "scope": "dsh-v0.1.6-alpha.2-official-baseline-with-self-contained-plugin-host-patch"
     }
   ],
   "activeLocks": [],

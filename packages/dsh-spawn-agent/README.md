@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `description` | 是 | 子代理的短标签（3-5 词），用于展示 |
 | `prompt` | 是 | 子代理的自包含任务；它看不到父对话 |
-| `provider` | 是 | LLM provider 路由；`list_models` 可用于发现，但不是 allowlist |
+| `provider` | 是 | LLM provider 路由；`list_subagent_models`／`list_models` 可用于发现，但不是 allowlist |
 | `model` | 是 | 由 provider 解释的模型 id；允许不在本地目录或设置中 |
 | `preset` | 否 | 子代理 preset id；省略时沿用主代理当前 preset |
 | `addTools` | 否 | 从运行时已注册目录补充的工具名数组；允许主代理当前不可见的工具；不复制来源 preset 的提示词或监听器 |
@@ -20,10 +20,10 @@
 
 ## 实现要点
 
-- 目标是 Harness `dsh-v0.1.6-alpha.2` 加已集成的 continuable composition 扩展。Host 的 `ctx.subagents.startContinuable` 必须支持 `agentPreset`、`additionalTools` 和有归属的 `tools.importFrom`。构建与运行使用同一套 Host；仅满足 npm 版本范围不能证明这些扩展存在。
-- Host 拥有描述符与恢复格式。本插件不携带 Host 补丁、不构建 Host、不迁移或删除子会话；构建和 profile 操作见根 README。
+- 目标是官方 Harness `dsh-v0.1.6-alpha.2` 加仓库内的自足 Host patch。Host 的 `ctx.subagents.startContinuable` 支持 `agentPreset`、`additionalTools`，`tools.importFrom` 直接复用 `ToolDefinition`。构建与运行使用同一套 Host；仅满足 npm 版本范围不能证明这些扩展存在。
+- Host 拥有描述符与恢复格式。本插件的 patch 同时包含 tools 与 subagent 改动，不依赖 warm-minimal、未发布 Host commit 或另一份 patch 的安装顺序。它不迁移或删除子会话；构建、patch ownership 和 profile 操作见根 README。
 - `description` 与 `prompt` 必须非空；任务内容由调用方提供完整上下文。
-- `provider`/`model` 只要求非空。插件不使用 `list_models`、本地模型设置或 adapter metadata 作为创建 allowlist；实际 provider/adapter 在子代理首轮调用时决定能否执行该 id。
+- `provider`/`model` 只要求非空。插件不使用 `list_subagent_models`、`list_models`、本地模型设置、`allowedRoutes` model entries 或 adapter metadata 作为创建 allowlist；已注册 provider 的正常 preparation/call 路径决定能否执行该 id。
 - continuable lifecycle 在接收 child inbox 后即可返回 `{ subagentId }`。若 adapter 不支持所选 id，失败会作为该子代理的普通首轮错误返回，而不是被本插件误报成“模型无效”。
 - 可配置 `Config.subagentProvider`（默认 `spawn`），cordis.yml 可改承载 provider。
 

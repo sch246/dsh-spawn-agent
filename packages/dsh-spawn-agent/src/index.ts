@@ -42,8 +42,8 @@ export function apply(ctx: Context, config: Config): void {
     description:
       'Spawn a background subagent that runs on a caller-chosen LLM provider + model and stays '
       + 'chat-continuable. Use it to run several children each on a DIFFERENT model in parallel; the '
-      + 'returned subagent id is continued with `send_message`. `list_models` is optional discovery: '
-      + 'an unlisted provider-interpreted model id may still be used. '
+      + 'returned subagent id is continued with `send_message`. `list_subagent_models` and `list_models` '
+      + 'are optional discovery: an unlisted provider-interpreted model id may still be used. '
       + 'Omit preset to inherit your current preset, or select a different preset for the child. '
       + 'addTools supplements that preset from the runtime’s registered tools; disableTools takes precedence. '
       + 'The child retains its selected composition when continued.',
@@ -61,7 +61,7 @@ export function apply(ctx: Context, config: Config): void {
       provider: {
         type: 'string',
         required: true,
-        description: 'LLM provider route for this child; list_models may suggest one but is not an allowlist.',
+        description: 'LLM provider route for this child; discovery may suggest one but is not an allowlist.',
       },
       model: {
         type: 'string',

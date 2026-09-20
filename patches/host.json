@@ -1,0 +1,12 @@
+{
+  "package": "@dsh-external/dsh-spawn-agent",
+  "upstreamRepository": "https://github.com/deepseek-ai/deepseek-harness.git",
+  "upstreamRevision": "ddefc45fbc7f8e46dd73185e68295696d1297887",
+  "patch": "host.patch",
+  "receipt": "dsh-spawn-agent-ddefc45f.json",
+  "license": "MIT",
+  "dependencies": [
+    "scoped ToolDefinition imports with atomic resolution, destination restrictions, and destination Agent execution",
+    "durable continuable agentPreset and additionalTools composition with version-3 and version-4 descriptor reads"
+  ]
+}
